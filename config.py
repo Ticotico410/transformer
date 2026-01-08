@@ -1,0 +1,30 @@
+import torch
+from pathlib import Path
+
+
+def get_config():
+    return {
+        'batch_size': 16,
+        'num_epochs': 20,
+        'lr': 10**-4,
+        'seq_len': 128,
+        'd_model': 256,
+        'N': 6,
+        'heads': 4,
+        'd_ff': 512,
+        'dropout': 0.1,
+        'device': 'cuda' if torch.cuda.is_available() else 'cpu',
+        'lang_src': 'en',
+        'lang_trg': 'fr',
+        'model_folder': 'weights',
+        'model_basename': f'tmodel_',
+        'preload': None,
+        'tokenizer_file': 'tokenizer_{0}.json',
+        'experiment_name': 'runs/tmodel',
+    }
+
+def get_weights_file_path(config, epoch: str):
+    model_folder = config['model_folder']
+    model_basename = config['model_basename']
+    model_filename = f'{model_basename}{epoch}.pth'
+    return str(Path('.') / model_folder / model_filename)
