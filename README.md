@@ -3,53 +3,233 @@
 
 ## 📖 概述
 
-本代码库提供了一个基于PyTorch的**Transformer**模型实现，用于向初学者介绍Transformer的工作原理。Transformer是一种革命性的深度学习架构，由Vaswani等人在2017年的论文《Attention is All You Need》中提出，被广泛应用于机器翻译、文本生成和许多其他自然语言处理任务。
+本代码库提供了一个基于 PyTorch 的 **Transformer** 模型完整实现，用于机器翻译任务。该实现遵循 Vaswani 等人在 2017 年论文《Attention is All You Need》中提出的标准 Transformer 架构，包含完整的训练、验证和推理流程。
 
-### 💡 Transformer结构
+## 🔧 核心模块说明
 
-- **SelfAttention模块**: 通过queries、keys和values进行自注意力机制计算，它利用了多头注意力（Multi-Head Attention）以并行方式捕获输入序列的不同子空间的信息。
+### 1. MultiHeadAttention（多头注意力机制）
 
-- **TransformerBlock模块**: 包含自注意力层、归一化层、前馈神经网络（Feed Forward Network）以及Dropout层，形成了Transformer的主要构建块。
+位于 `transformer/MultiHeadAttention.py`，实现了标准的多头自注意力机制：
 
-- **Encoder模块**: 由多个TransformerBlock组成，负责对源序列进行编码。
+- **输入**: `q, k, v` 形状为 `(B, T, d_model)`，其中 B 是批次大小，T 是序列长度
+- **处理流程**:
+  1. 通过线性层将输入投影到 Q、K、V
+  2. 将 `d_model` 维度拆分为 `num_heads` 个头，每个头维度为 `d_k = d_model // num_heads`
+  3. 计算缩放点积注意力：`scores = (Q @ K^T) / sqrt(d_k)`
+  4. 应用 mask（如果提供）
+  5. Softmax 归一化得到注意力权重
+  6. 加权求和得到每个头的输出
+  7. 拼接所有头并通过输出投影层
+- **输出**: `(B, T, d_model)` 和注意力权重 `(B, heads, T, T)`
 
-- **Decoder模块**: 同样由多个DecoderBlock构成，DecoderBlock中的自注意力机制允许解码器关注到目标序列自身的上下文信息，同时也接收来自Encoder的编码信息。
+### 2. PositionalEncoder（位置编码）
 
-- **Transformer类**: 整合了Encoder和Decoder，并实现了mask生成函数，使得模型在训练过程中可以避免看到未来信息。
+位于 `transformer/PositionalEncoder.py`，实现正弦位置编码：
 
-## 🛠️ 示例代码解读
+- 使用公式：`PE(pos, 2i) = sin(pos / (10000^(2i/d_model)))` 和 `PE(pos, 2i+1) = cos(pos / (10000^(2i/d_model)))`
+- 预计算位置编码矩阵，在训练和推理时直接使用
 
-```markdown
-import torch
-import torch.nn as nn
+### 3. Encoder（编码器）
+
+位于 `transformer/Encoder.py`：
+
+- 由 N 个 `EncoderLayer` 堆叠而成
+- 每个 `EncoderLayer` 包含：
+  - 多头自注意力层（PreNorm 结构）
+  - 残差连接和 Dropout
+  - 前馈网络（FFN）
+  - 层归一化
+- 输入：源序列 token IDs `(B, T)` 和源序列 mask
+- 输出：编码后的特征表示 `(B, T, d_model)`
+
+### 4. Decoder（解码器）
+
+位于 `transformer/Decoder.py`：
+
+- 由 N 个 `DecoderLayer` 堆叠而成
+- 每个 `DecoderLayer` 包含：
+  - **自注意力层**：使用因果 mask（causal mask）防止看到未来信息
+  - **交叉注意力层**：关注编码器的输出
+  - **前馈网络**
+  - 每层都有残差连接和层归一化
+- 输入：目标序列 token IDs、编码器输出、源序列 mask 和目标序列 mask
+- 输出：解码后的特征表示 `(B, T, d_model)`
+
+### 5. Transformer（主模型）
+
+位于 `transformer/Transformer.py`：
+
+- 整合 Encoder 和 Decoder
+- 提供 `make_src_mask()` 和 `make_trg_mask()` 方法生成 mask
+- 最终输出层将解码器输出映射到目标词汇表大小
+- 支持设备管理（CPU/GPU）
+
+### 6. Modules（辅助模块）
+
+位于 `transformer/Modules.py`：
+
+- **FFN（前馈网络）**: 两层全连接网络，中间使用 ReLU 激活函数
+- **NormLayer（层归一化）**: 自定义的层归一化实现，包含可学习的缩放和平移参数
+
+### 7. BilingualDataset（双语数据集）
+
+位于 `dataset.py`：
+
+- 处理双语翻译数据（使用 `opus_books` 数据集）
+- 自动进行 tokenization、padding 和 mask 生成
+- 返回编码器输入、解码器输入、标签以及相应的 mask
+
+## 🚀 使用方法
+
+### 环境配置
+
+使用 `conda` 环境运行：
+
+```bash
+conda activate ultralytics-main
 ```
-首先导入必要的库，包括PyTorch的基础模块nn。
 
-接下来定义了一系列核心组件：
+### 配置文件
 
-- **SelfAttention**: 计算自注意力权重，并根据权重聚合值向量。
-  
-- **TransformerBlock**: 包括SelfAttention层、LayerNorm层及前馈神经网络层，是Transformer的核心构建单元。
+在 `config.py` 中可以配置以下参数：
 
-- **Encoder**: 对源序列执行多层TransformerBlock操作，嵌入加位置编码后传入。
+- `batch_size`: 批次大小（默认 4）
+- `num_epochs`: 训练轮数（默认 20）
+- `lr`: 学习率（默认 1e-4）
+- `seq_len`: 序列最大长度（默认 350）
+- `d_model`: 模型维度（默认 512）
+- `N`: Encoder/Decoder 层数（默认 6）
+- `heads`: 注意力头数（默认 8）
+- `d_ff`: 前馈网络维度（默认 2048）
+- `dropout`: Dropout 比率（默认 0.1）
+- `lang_src`: 源语言（默认 'en'）
+- `lang_trg`: 目标语言（默认 'fr'）
 
-- **DecoderBlock**: 在Decoder中引入了与Encoder不同的自注意力机制，并结合TransformerBlock结构。
+### 训练模型
 
-- **Decoder**: 由多个DecoderBlock组成，包含词汇表嵌入、位置编码以及最终输出的全连接层。
+运行训练脚本：
 
-- **Transformer**: 组合了Encoder和Decoder，并提供了制作源序列和目标序列掩码的方法。
+```bash
+python train.py
+```
 
-在`__main__`部分，我们创建了一个简单的Transformer实例并在设备上运行示例数据，展示了模型的基本使用方法。
+训练过程包括：
 
-## 🔍 注意事项
+1. **数据加载**：
+   - 自动从 `opus_books` 数据集加载双语数据
+   - 构建或加载 tokenizer（WordLevel）
+   - 将数据分为训练集（90%）和验证集（10%）
 
-- 该实现假设你已经了解基本的PyTorch框架和自注意力机制的概念。
+2. **模型初始化**：
+   - 根据配置创建 Transformer 模型
+   - 支持从检查点恢复训练（设置 `config['preload']`）
 
-- 模型参数可以通过调整构造函数中的超参数进行配置，例如：源和目标词汇表大小、嵌入维度、层数、注意力头数等。
+3. **训练循环**：
+   - 使用 Adam 优化器
+   - CrossEntropyLoss 损失函数（忽略 PAD token，使用 label smoothing）
+   - 每个 epoch 结束后自动保存模型权重到 `weights/` 目录
+   - 使用 TensorBoard 记录训练损失
 
-- 示例中的x和trg代表源序列和目标序列，src_pad_idx和trg_pad_idx分别为填充符号的索引。
+4. **验证**：
+   - 每个 epoch 结束后在验证集上运行验证
+   - 使用贪心解码（greedy decoding）生成翻译结果
+   - 打印源文本、目标文本和预测文本的对比
 
-- 使用此代码时，请确保已安装PyTorch，并正确设置了CUDA环境（如果可用）。
+### 推理（Inference）
 
-希望这个实现可以帮助你更好地理解Transformer的工作原理，并能够将其应用到自己的项目中！如果你想要运行这段代码，请确保具备相应的Python环境和依赖包，并调整超参数以适应你的具体任务需求。
-本仓库提供了一个基于PyTorch实现的Transformer模型示例代码，专为初学者设计，用以深入浅出地讲解Transformer架构的工作原理和应用。通过阅读和运行此项目中的代码，学习者可以快速理解自注意力机制、编码器-解码器结构以及如何在实际任务中使用Transformer。同时，项目包含了详细的文档说明和注释，便于跟随每一步进行实践。
+使用 `inference.ipynb` Jupyter Notebook 进行推理：
+
+1. **加载模型**：
+   ```python
+   from train import get_model, get_ds
+   from config import get_config, get_weights_file_path
+   
+   config = get_config()
+   train_dataloader, val_dataloader, tokenizer_src, tokenizer_trg = get_ds(config)
+   model = get_model(config, len(tokenizer_src.get_vocab()), len(tokenizer_trg.get_vocab())).to(device)
+   
+   # 加载训练好的权重
+   model_filename = get_weights_file_path(config, "29")  # 加载第 29 个 epoch 的权重
+   state = torch.load(model_filename)
+   model.load_state_dict(state['model_state_dict'])
+   ```
+
+2. **运行验证**：
+   ```python
+   from train import run_validation
+   
+   run_validation(
+       model, 
+       val_dataloader, 
+       tokenizer_src, 
+       tokenizer_trg, 
+       config['seq_len'], 
+       device, 
+       lambda msg: print(msg),
+       0,
+       None,
+       num_examples=2
+   )
+   ```
+
+### 推理流程说明
+
+推理使用**贪心解码（Greedy Decoding）**策略：
+
+1. **编码阶段**：
+   - 将源序列输入编码器，得到编码器输出
+   - 编码器输出在整个解码过程中保持不变（只需计算一次）
+
+2. **解码阶段**（自回归生成）：
+   - 初始化解码器输入为 `[SOS]` token
+   - 循环生成每个 token：
+     - 使用当前解码器输入和编码器输出计算解码器输出
+     - 通过输出层得到词汇表上的概率分布
+     - 选择概率最大的 token（贪心策略）
+     - 将新 token 添加到解码器输入
+     - 如果生成 `[EOS]` token 或达到最大长度，停止生成
+   - 返回生成的 token 序列
+
+## 📊 Mask 机制说明
+
+### 1. 源序列 Mask（Padding Mask）
+
+- **作用**：屏蔽填充 token（PAD），防止模型关注无效位置
+- **形状**：`(B, 1, 1, T)`，其中 1 表示有效位置，0 表示填充位置
+- **应用位置**：编码器的自注意力层和解码器的交叉注意力层
+
+### 2. 目标序列 Mask（Causal Mask）
+
+- **作用**：防止解码器在生成当前 token 时看到未来的 token（自回归约束）
+- **形状**：`(B, 1, T, T)`，下三角矩阵，上三角为 0（屏蔽未来信息）
+- **应用位置**：解码器的自注意力层
+
+## 🔍 关键设计细节
+
+1. **PreNorm vs PostNorm**：本实现使用 PreNorm 结构（先归一化再计算注意力/前馈网络）
+
+2. **位置编码**：使用正弦位置编码，预计算并注册为 buffer（不参与梯度更新）
+
+3. **设备管理**：模型自动检测 CUDA 可用性，支持 CPU 和 GPU 训练
+
+4. **Mask 处理**：支持从数据集传入 mask 或由模型自动生成
+
+5. **Tokenizer**：使用 WordLevel tokenizer，支持特殊 token（`[UNK]`, `[PAD]`, `[SOS]`, `[EOS]`）
+
+## 📝 注意事项
+
+- 确保 `d_model` 能被 `heads` 整除
+- 序列长度不能超过 `max_seq_len`（在 `PositionalEncoder` 中预定义）
+- 训练时使用 `label_smoothing=0.1` 提高模型泛化能力
+- 模型权重保存在 `weights/` 目录，文件名格式为 `tmodel_{epoch:02d}.pth`
+- TensorBoard 日志保存在 `runs/tmodel/` 目录
+
+## 🎯 扩展建议
+
+- 实现 Beam Search 解码（当前使用贪心解码）
+- 添加 BLEU 分数评估
+- 支持更多语言对
+- 实现学习率调度器
+- 添加梯度裁剪防止梯度爆炸
+
+希望这个实现能帮助你深入理解 Transformer 的工作原理，并能够将其应用到自己的项目中！
